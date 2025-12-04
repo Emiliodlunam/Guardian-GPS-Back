@@ -1,4 +1,5 @@
 const { supabase } = require('../config/database');
+const { sendScanNotification } = require('../config/email');
 
 // Verificar si una placa existe y está disponible
 exports.validatePlate = async (req, res) => {
@@ -60,7 +61,7 @@ exports.validatePlate = async (req, res) => {
   }
 };
 
-// Obtener placas disponibles (para testing/admin)
+// Obtener placas disponibles
 exports.getAvailablePlates = async (req, res) => {
   try {
     const { data: plates, error } = await supabase
@@ -72,79 +73,34 @@ exports.getAvailablePlates = async (req, res) => {
       .limit(100);
 
     if (error) {
-      console.error('Error al obtener placas:', error);
-      return res.status(500).json({
-        success: false,
-        message: 'Error al obtener placas',
-      });
+      return res.status(500).json({ success: false, message: 'Error al obtener placas' });
     }
 
-    res.status(200).json({
-      success: true,
-      plates,
-    });
+    res.status(200).json({ success: true, plates });
   } catch (error) {
-    console.error('Error en getAvailablePlates:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error del servidor',
-    });
+    res.status(500).json({ success: false, message: 'Error del servidor' });
   }
 };
 
-// Activar placa (vincular al usuario y tipo)
+// Activar placa
 exports.activatePlate = async (req, res) => {
   try {
     const { plateId, type } = req.body;
     const userId = req.userId;
 
-    // Validar datos
-    if (!plateId || !type) {
-      return res.status(400).json({
-        success: false,
-        message: 'ID de placa y tipo son requeridos',
-      });
-    }
+    if (!plateId || !type) return res.status(400).json({ success: false, message: 'Datos incompletos' });
+    if (!/^[A-Z0-9]{6}$/.test(plateId)) return res.status(400).json({ success: false, message: 'ID inválido' });
+    if (!['human', 'pet'].includes(type)) return res.status(400).json({ success: false, message: 'Tipo inválido' });
 
-    // Validar formato del plateId
-    if (!/^[A-Z0-9]{6}$/.test(plateId)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Formato de ID de placa inválido',
-      });
-    }
-
-    // Validar tipo
-    if (!['human', 'pet'].includes(type)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Tipo de placa inválido',
-      });
-    }
-
-    // Buscar placa
     const { data: existingPlate, error: plateError } = await supabase
       .from('plates')
       .select('*')
       .eq('plate_id', plateId.toUpperCase())
       .single();
 
-    if (plateError || !existingPlate) {
-      return res.status(404).json({
-        success: false,
-        message: 'Placa no encontrada',
-      });
-    }
+    if (plateError || !existingPlate) return res.status(404).json({ success: false, message: 'Placa no encontrada' });
+    if (existingPlate.user_id !== null) return res.status(400).json({ success: false, message: 'Placa ya activada' });
 
-    // Verificar si ya está activada
-    if (existingPlate.user_id !== null) {
-      return res.status(400).json({
-        success: false,
-        message: 'Esta placa ya ha sido activada',
-      });
-    }
-
-    // Activar la placa (vincular al usuario)
     const { data: plate, error } = await supabase
       .from('plates')
       .update({
@@ -158,25 +114,11 @@ exports.activatePlate = async (req, res) => {
       .select()
       .single();
 
-    if (error) {
-      console.error('Error al activar placa:', error);
-      return res.status(500).json({
-        success: false,
-        message: 'Error al activar la placa',
-      });
-    }
+    if (error) return res.status(500).json({ success: false, message: 'Error al activar' });
 
-    res.status(200).json({
-      success: true,
-      message: 'Placa activada exitosamente',
-      plate,
-    });
+    res.status(200).json({ success: true, message: 'Placa activada', plate });
   } catch (error) {
-    console.error('Error en activatePlate:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error del servidor',
-    });
+    res.status(500).json({ success: false, message: 'Error del servidor' });
   }
 };
 
@@ -184,45 +126,27 @@ exports.activatePlate = async (req, res) => {
 exports.getUserPlates = async (req, res) => {
   try {
     const userId = req.userId;
-
     const { data: plates, error } = await supabase
       .from('plates')
-      .select(`
-        *,
-        profiles (*)
-      `)
+      .select(`*, profiles (*)`)
       .eq('user_id', userId)
       .order('created_at', { ascending: false });
 
-    if (error) {
-      console.error('Error al obtener placas:', error);
-      return res.status(500).json({
-        success: false,
-        message: 'Error al obtener placas',
-      });
-    }
+    if (error) return res.status(500).json({ success: false, message: 'Error al obtener placas' });
 
-    res.status(200).json({
-      success: true,
-      plates,
-    });
+    res.status(200).json({ success: true, plates });
   } catch (error) {
-    console.error('Error en getUserPlates:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error del servidor',
-    });
+    res.status(500).json({ success: false, message: 'Error del servidor' });
   }
 };
 
-// Actualizar estado de placa (modo perdido)
+// Actualizar estado (modo perdido)
 exports.updatePlateStatus = async (req, res) => {
   try {
     const { plateId } = req.params;
     const { isLost } = req.body;
     const userId = req.userId;
 
-    // Verificar que la placa pertenece al usuario
     const { data: plate } = await supabase
       .from('plates')
       .select('*')
@@ -230,14 +154,8 @@ exports.updatePlateStatus = async (req, res) => {
       .eq('user_id', userId)
       .single();
 
-    if (!plate) {
-      return res.status(404).json({
-        success: false,
-        message: 'Placa no encontrada',
-      });
-    }
+    if (!plate) return res.status(404).json({ success: false, message: 'Placa no encontrada' });
 
-    // Actualizar estado
     const { data: updatedPlate, error } = await supabase
       .from('plates')
       .update({ is_lost: isLost })
@@ -245,29 +163,15 @@ exports.updatePlateStatus = async (req, res) => {
       .select()
       .single();
 
-    if (error) {
-      console.error('Error al actualizar placa:', error);
-      return res.status(500).json({
-        success: false,
-        message: 'Error al actualizar placa',
-      });
-    }
+    if (error) return res.status(500).json({ success: false, message: 'Error al actualizar' });
 
-    res.status(200).json({
-      success: true,
-      message: 'Estado de placa actualizado',
-      plate: updatedPlate,
-    });
+    res.status(200).json({ success: true, message: 'Estado actualizado', plate: updatedPlate });
   } catch (error) {
-    console.error('Error en updatePlateStatus:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error del servidor',
-    });
+    res.status(500).json({ success: false, message: 'Error del servidor' });
   }
 };
 
-// Obtener información pública de placa (para escaneo)
+// Obtener información pública
 exports.getPublicPlateInfo = async (req, res) => {
   try {
     const { plateId } = req.params;
@@ -275,19 +179,13 @@ exports.getPublicPlateInfo = async (req, res) => {
     // Buscar placa
     const { data: plate, error: plateError } = await supabase
       .from('plates')
-      .select(`
-        *,
-        profiles (*)
-      `)
+      .select(`*, profiles (*)`)
       .eq('plate_id', plateId)
       .eq('is_active', true)
       .single();
 
     if (plateError || !plate) {
-      return res.status(404).json({
-        success: false,
-        message: 'Placa no encontrada',
-      });
+      return res.status(404).json({ success: false, message: 'Placa no encontrada' });
     }
 
     // Registrar escaneo
@@ -299,28 +197,13 @@ exports.getPublicPlateInfo = async (req, res) => {
       },
     ]).select().single();
 
-    // Si está en modo perdido, enviar notificación al dueño
+    // Notificación Modo Perdido
     if (plate.is_lost && scanRecord) {
       try {
-        const { sendScanNotification } = require('../config/email');
-        
-        // Obtener email del dueño
-        const { data: user } = await supabase
-          .from('users')
-          .select('email')
-          .eq('id', plate.user_id)
-          .single();
-        
+        const { data: user } = await supabase.from('users').select('email').eq('id', plate.user_id).single();
         if (user) {
           const profile = plate.profiles[0];
-          await sendScanNotification(
-            user.email,
-            profile.full_name,
-            plate.plate_id,
-            'Ubicación no disponible'
-          );
-          
-          // Registrar notificación
+          await sendScanNotification(user.email, profile.full_name, plate.plate_id, 'Ubicación no disponible');
           await supabase.from('scan_notifications').insert([{
             scan_id: scanRecord.id,
             user_id: plate.user_id,
@@ -329,67 +212,70 @@ exports.getPublicPlateInfo = async (req, res) => {
             email_sent: true
           }]);
         }
-      } catch (emailError) {
-        console.error('Error al enviar notificación:', emailError);
-        // No fallar la petición si el email falla
-      }
+      } catch (e) { console.error('Error email', e); }
     }
 
-    // Filtrar información según configuración de privacidad
     const profile = plate.profiles[0];
+    
+    // Construir respuesta pública
     let publicInfo = {
       fullName: profile.full_name,
       photo: profile.photo_url,
       type: plate.type,
       isLost: plate.is_lost,
+      breed: profile.breed,
+      about: profile.about,
+      
+      // Banderas de privacidad
+      showPhone: profile.show_phone,
+      showEmail: profile.show_email,
+      showAddress: profile.show_address,
+      showMedicalInfo: profile.show_medical_info,
+
+      // Datos Base (Siempre disponibles en el objeto, el frontend decide si mostrar según banderas)
       emergencyName: profile.emergency_contact1_name,
+      emergencyContact2Name: profile.emergency_contact2_name, // CORRECCIÓN: Siempre se envía si existe
     };
 
-    // Si está en modo perdido, mostrar toda la información
-    if (plate.is_lost) {
-      publicInfo = {
-        ...publicInfo,
-        emergencyEmail: profile.emergency_contact1_email,
-        emergencyPhone1: profile.emergency_contact1_phone,
-        emergencyPhone2: profile.emergency_contact2_phone,
-        address: `${profile.street}, ${profile.city}, ${profile.state}`,
-        // Información médica
-        allergies: profile.allergies,
-        chronicDiseases: profile.chronic_diseases,
-        medications: profile.medications,
-        bloodType: profile.blood_type,
-        socialSecurityNumber: profile.social_security_number,
-      };
-    } else {
-      // Aplicar configuración de privacidad
-      if (profile.show_phone) {
-        publicInfo.emergencyPhone1 = profile.emergency_contact1_phone;
-      }
-      if (profile.show_email) {
-        publicInfo.emergencyEmail = profile.emergency_contact1_email;
-      }
-      if (profile.show_address) {
-        publicInfo.address = `${profile.street}, ${profile.city}, ${profile.state}`;
-      }
-      if (profile.show_medical_info) {
-        publicInfo.allergies = profile.allergies;
-        publicInfo.chronicDiseases = profile.chronic_diseases;
-        publicInfo.medications = profile.medications;
-        publicInfo.bloodType = profile.blood_type;
-        publicInfo.socialSecurityNumber = profile.social_security_number;
-      }
+    // Lógica de Datos Sensibles (Filtro de seguridad en servidor)
+    // Si is_lost es true, enviamos todo. Si no, verificamos las banderas.
+
+    if (plate.is_lost || profile.show_phone) {
+      publicInfo.emergencyPhone1 = profile.emergency_contact1_phone;
+      publicInfo.emergencyPhone1Alt = profile.emergency_contact1_phone_alt;
+      publicInfo.emergencyPhone2 = profile.emergency_contact2_phone;
+      publicInfo.emergencyPhone2Alt = profile.emergency_contact2_phone_alt;
     }
 
-    res.status(200).json({
-      success: true,
-      profile: publicInfo,
-    });
+    if (plate.is_lost || profile.show_email) {
+      publicInfo.emergencyEmail = profile.emergency_contact1_email;
+      publicInfo.emergencyEmail2 = profile.emergency_contact2_email;
+    }
+
+    if (plate.is_lost || profile.show_address) {
+      let addressParts = [profile.street, profile.colony, profile.city, profile.state].filter(Boolean);
+      publicInfo.address = addressParts.join(', ');
+      publicInfo.postalCode = profile.postal_code;
+      publicInfo.neighborhood = profile.colony;
+    }
+
+    // Info Médica
+    publicInfo.allergies = profile.allergies; // Siempre visible si existe
+
+    if (plate.is_lost || profile.show_medical_info) {
+      publicInfo.chronicDiseases = profile.chronic_diseases;
+      publicInfo.medications = profile.medications;
+      publicInfo.bloodType = profile.blood_type;
+      publicInfo.socialSecurityNumber = profile.social_security_number;
+      publicInfo.insuranceCompany = profile.insurance_company;
+      publicInfo.policyNumber = profile.policy_number;
+      publicInfo.memberNumber = profile.member_number;
+    }
+
+    res.status(200).json({ success: true, profile: publicInfo });
   } catch (error) {
-    console.error('Error en getPublicPlateInfo:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error del servidor',
-    });
+    console.error('Error getPublicPlateInfo:', error);
+    res.status(500).json({ success: false, message: 'Error del servidor' });
   }
 };
 

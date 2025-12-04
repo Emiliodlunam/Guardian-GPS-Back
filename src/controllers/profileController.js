@@ -24,6 +24,8 @@ exports.createProfile = async (req, res) => {
       medications,
       allergies,
       socialSecurityNumber,
+      insuranceInstitution, // NUEVO
+      preferredHospital,    // NUEVO
       insuranceCompany,
       policyNumber,
       memberNumber,
@@ -40,6 +42,7 @@ exports.createProfile = async (req, res) => {
       showEmail,
       showAddress,
       showMedicalInfo,
+      about
     } = req.body;
 
     // Subir foto si existe
@@ -55,13 +58,12 @@ exports.createProfile = async (req, res) => {
           contentType: 'image/jpeg',
         });
 
-      if (uploadError) throw uploadError;
-
-      const { data: urlData } = supabase.storage
-        .from('profile-photos')
-        .getPublicUrl(fileName);
-
-      photoUrl = urlData.publicUrl;
+      if (!uploadError) {
+        const { data: urlData } = supabase.storage
+          .from('profile-photos')
+          .getPublicUrl(fileName);
+        photoUrl = urlData.publicUrl;
+      }
     }
 
     // Crear perfil
@@ -87,17 +89,20 @@ exports.createProfile = async (req, res) => {
           medications: medications || null,
           allergies: allergies || null,
           social_security_number: socialSecurityNumber || null,
+          insurance_institution: insuranceInstitution || null,
+          preferred_hospital: preferredHospital || null,
           insurance_company: insuranceCompany || null,
           policy_number: policyNumber || null,
           member_number: memberNumber || null,
           blood_type: bloodType || null,
           // Dirección
           street: street || null,
-          neighborhood: neighborhood || null,
+          colony: neighborhood || null,
           state: state || null,
           city: city || null,
           postal_code: postalCode || null,
           country: country || 'México',
+          about: about || null,
           // Privacidad
           show_phone: showPhone !== false,
           show_email: showEmail !== false,
@@ -124,13 +129,58 @@ exports.createProfile = async (req, res) => {
   }
 };
 
-// Obtener perfil por ID de placa
+// Obtener perfil por ID de Perfil (PK)
+exports.getProfile = async (req, res) => {
+  try {
+    const { profileId } = req.params;
+    const userId = req.userId;
+
+    const { data: profile, error } = await supabase
+      .from('profiles')
+      .select(`
+        *,
+        plates!inner (
+          user_id,
+          plate_id,
+          type
+        )
+      `)
+      .eq('id', profileId)
+      .single();
+
+    if (error || !profile) {
+      return res.status(404).json({
+        success: false,
+        message: 'Perfil no encontrado',
+      });
+    }
+
+    if (profile.plates.user_id !== userId) {
+      return res.status(403).json({
+        success: false,
+        message: 'No autorizado',
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      data: profile,
+    });
+  } catch (error) {
+    console.error('Error fetching profile:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error al obtener perfil',
+    });
+  }
+};
+
+// Obtener perfil por ID de placa (Formateado para Frontend)
 exports.getProfileByPlateId = async (req, res) => {
   try {
     const { plateId } = req.params;
     const userId = req.userId;
 
-    // Buscar placa del usuario
     const { data: plate, error: plateError } = await supabase
       .from('plates')
       .select('id, plate_id, type')
@@ -139,13 +189,9 @@ exports.getProfileByPlateId = async (req, res) => {
       .single();
 
     if (plateError || !plate) {
-      return res.status(404).json({
-        success: false,
-        message: 'Placa no encontrada',
-      });
+      return res.status(404).json({ success: false, message: 'Placa no encontrada' });
     }
 
-    // Buscar perfil
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
       .select('*')
@@ -153,20 +199,20 @@ exports.getProfileByPlateId = async (req, res) => {
       .single();
 
     if (profileError || !profile) {
-      return res.status(404).json({
-        success: false,
-        message: 'Perfil no encontrado',
-      });
+      return res.status(404).json({ success: false, message: 'Perfil no encontrado' });
     }
 
-    // Formatear respuesta
+    // Formatear respuesta completa
     const formattedProfile = {
+      id: profile.id,
       plateId: plate.id,
       plateCode: plate.plate_id,
       plateType: plate.type,
       photoUrl: profile.photo_url,
       fullName: profile.full_name,
       dateOfBirth: profile.date_of_birth,
+      breed: profile.breed,
+      // Contactos
       emergencyContact1Name: profile.emergency_contact1_name,
       emergencyContact1Email: profile.emergency_contact1_email,
       emergencyContact1Phone: profile.emergency_contact1_phone,
@@ -175,20 +221,26 @@ exports.getProfileByPlateId = async (req, res) => {
       emergencyContact2Email: profile.emergency_contact2_email,
       emergencyContact2Phone: profile.emergency_contact2_phone,
       emergencyContact2PhoneAlt: profile.emergency_contact2_phone_alt,
+      // Médico
       chronicDiseases: profile.chronic_diseases,
       medications: profile.medications,
       allergies: profile.allergies,
       socialSecurityNumber: profile.social_security_number,
+      insuranceInstitution: profile.insurance_institution,
+      preferredHospital: profile.preferred_hospital,
       insuranceCompany: profile.insurance_company,
       policyNumber: profile.policy_number,
       memberNumber: profile.member_number,
       bloodType: profile.blood_type,
+      // Dirección
       street: profile.street,
-      neighborhood: profile.neighborhood,
+      neighborhood: profile.colony,
       state: profile.state,
       city: profile.city,
       postalCode: profile.postal_code,
       country: profile.country,
+      about: profile.about,
+      // Privacidad
       showPhone: profile.show_phone,
       showEmail: profile.show_email,
       showAddress: profile.show_address,
@@ -197,14 +249,11 @@ exports.getProfileByPlateId = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: formattedProfile,
+      data: formattedProfile
     });
   } catch (error) {
     console.error('Error fetching profile:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error al obtener perfil',
-    });
+    res.status(500).json({ success: false, message: 'Error al obtener perfil' });
   }
 };
 
@@ -229,6 +278,8 @@ exports.updateProfile = async (req, res) => {
       medications,
       allergies,
       socialSecurityNumber,
+      insuranceInstitution,
+      preferredHospital,
       insuranceCompany,
       policyNumber,
       memberNumber,
@@ -243,9 +294,10 @@ exports.updateProfile = async (req, res) => {
       showEmail,
       showAddress,
       showMedicalInfo,
+      about
     } = req.body;
 
-    // Verificar que la placa pertenece al usuario
+    // Verificar propiedad
     const { data: plate, error: plateError } = await supabase
       .from('plates')
       .select('id')
@@ -254,35 +306,29 @@ exports.updateProfile = async (req, res) => {
       .single();
 
     if (plateError || !plate) {
-      return res.status(404).json({
-        success: false,
-        message: 'Placa no encontrada o no autorizado',
-      });
+      return res.status(404).json({ success: false, message: 'Placa no encontrada o no autorizado' });
     }
 
-    // Subir nueva foto si existe
+    // Manejo de imagen
     let photoUrl = photo;
     if (photo && photo.startsWith('data:image')) {
       const base64Data = photo.replace(/^data:image\/\w+;base64,/, '');
       const buffer = Buffer.from(base64Data, 'base64');
       const fileName = `${userId}-${Date.now()}.jpg`;
 
-      const { data: uploadData, error: uploadError } = await supabase.storage
+      const { error: uploadError } = await supabase.storage
         .from('profile-photos')
-        .upload(fileName, buffer, {
-          contentType: 'image/jpeg',
-        });
+        .upload(fileName, buffer, { contentType: 'image/jpeg', upsert: true });
 
-      if (uploadError) throw uploadError;
-
-      const { data: urlData } = supabase.storage
-        .from('profile-photos')
-        .getPublicUrl(fileName);
-
-      photoUrl = urlData.publicUrl;
+      if (!uploadError) {
+        const { data: urlData } = supabase.storage
+          .from('profile-photos')
+          .getPublicUrl(fileName);
+        photoUrl = urlData.publicUrl;
+      }
     }
 
-    // Actualizar perfil
+    // Actualizar
     const { data: updatedProfile, error: updateError } = await supabase
       .from('profiles')
       .update({
@@ -301,16 +347,20 @@ exports.updateProfile = async (req, res) => {
         medications: medications || null,
         allergies: allergies || null,
         social_security_number: socialSecurityNumber || null,
+        insurance_institution: insuranceInstitution || null,
+        preferred_hospital: preferredHospital || null,
         insurance_company: insuranceCompany || null,
         policy_number: policyNumber || null,
         member_number: memberNumber || null,
         blood_type: bloodType || null,
         street: street || null,
-        neighborhood: neighborhood || null,
+        colony: neighborhood || null,
         state: state || null,
         city: city || null,
         postal_code: postalCode || null,
         country: country || 'México',
+        about: about || null,
+        // Privacidad
         show_phone: showPhone !== false,
         show_email: showEmail !== false,
         show_address: showAddress !== false,
@@ -337,56 +387,30 @@ exports.updateProfile = async (req, res) => {
   }
 };
 
-// Eliminar perfil
 exports.deleteProfile = async (req, res) => {
   try {
     const { profileId } = req.params;
     const userId = req.userId;
 
-    // Verificar que el perfil pertenece al usuario
     const { data: existingProfile } = await supabase
       .from('profiles')
       .select('plate_id')
       .eq('id', profileId)
       .single();
 
-    if (!existingProfile) {
-      return res.status(404).json({
-        success: false,
-        message: 'Perfil no encontrado',
-      });
-    }
+    if (!existingProfile) return res.status(404).json({ success: false, message: 'Perfil no encontrado' });
 
-    const { data: plate } = await supabase
-      .from('plates')
-      .select('user_id')
-      .eq('id', existingProfile.plate_id)
-      .single();
+    const { data: plate } = await supabase.from('plates').select('user_id').eq('id', existingProfile.plate_id).single();
 
-    if (!plate || plate.user_id !== userId) {
-      return res.status(403).json({
-        success: false,
-        message: 'No autorizado',
-      });
-    }
+    if (!plate || plate.user_id !== userId) return res.status(403).json({ success: false, message: 'No autorizado' });
 
-    // Eliminar perfil
-    const { error } = await supabase
-      .from('profiles')
-      .delete()
-      .eq('id', profileId);
+    const { error } = await supabase.from('profiles').delete().eq('id', profileId);
 
     if (error) throw error;
 
-    res.status(200).json({
-      success: true,
-      message: 'Perfil eliminado exitosamente',
-    });
+    res.status(200).json({ success: true, message: 'Perfil eliminado exitosamente' });
   } catch (error) {
     console.error('Error deleting profile:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error al eliminar perfil',
-    });
+    res.status(500).json({ success: false, message: 'Error al eliminar perfil' });
   }
 };

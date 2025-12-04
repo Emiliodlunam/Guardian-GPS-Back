@@ -10,7 +10,7 @@ router.post('/', authMiddleware, profileController.createProfile);
 router.get('/:profileId', authMiddleware, profileController.getProfile);
 
 // PUT /api/profiles/:profileId - Actualizar perfil
-router.put('/:profileId', authMiddleware, profileController.updateProfile);
+router.put('/:plateId', authMiddleware, profileController.updateProfile);
 
 // DELETE /api/profiles/:profileId - Eliminar perfil
 router.delete('/:profileId', authMiddleware, profileController.deleteProfile);
